@@ -1,8 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { expect } from "vitest";
+import { applyEdits } from "../src/edits.js";
+import { loadProject, toPosixPath, toRelativePosixPath } from "../src/project.js";
+import type { Analyzer, Edit, RawFinding, StageContext, Unit } from "../src/units.js";
 
 export interface TempProject {
   readonly dir: string;
@@ -72,4 +75,112 @@ export function expectNoSyntaxErrors(text: string, fileName = "test.ts"): void {
     return `${fileName}:${line + 1}:${character + 1}: TS${diag.code} ${message}`;
   });
   expect(formatted, formatted.join("\n")).toEqual([]);
+}
+
+export interface StageHarnessOptions {
+  tsconfig?: Record<string, unknown> | null;
+  paths?: readonly string[];
+}
+
+export interface StageHarnessResult {
+  readonly units: Unit[];
+  readonly findings: RawFinding[];
+  readonly cwd: string;
+  readonly fileMap: ReadonlyMap<string, string>;
+  applyUnits(): Record<string, string>;
+}
+
+/**
+ * Builds a temp project and `StageContext`, runs `analyzer`, and returns raw
+ * `units`/`findings` plus an `applyUnits()` helper returning post-edit texts
+ * keyed by relative POSIX paths.
+ */
+export function stageHarness(
+  files: Record<string, string>,
+  analyzer: Analyzer,
+  options?: StageHarnessOptions,
+): StageHarnessResult {
+  const proj = makeProject(files, options?.tsconfig);
+  try {
+    const loaded = loadProject({ cwd: proj.dir, paths: options?.paths });
+    const texts = new Map<string, string>();
+    const fileMap = new Map<string, string>();
+
+    for (const sf of loaded.program.getSourceFiles()) {
+      const normalized = toPosixPath(sf.fileName);
+      texts.set(normalized, sf.text);
+    }
+
+    for (const [relPath, content] of Object.entries(files)) {
+      const absPath = toPosixPath(path.resolve(loaded.cwd, relPath));
+      const relPosix = toRelativePosixPath(loaded.cwd, absPath);
+      fileMap.set(relPosix, absPath);
+      if (!texts.has(absPath)) {
+        texts.set(absPath, content);
+      }
+    }
+
+    const ctx: StageContext = {
+      ts: loaded.ts,
+      program: loaded.program,
+      checker: loaded.program.getTypeChecker(),
+      eligible: loaded.eligible,
+      inScope: loaded.inScope,
+      text: (file: string): string => {
+        const normalized = toPosixPath(file);
+        const cached = texts.get(normalized);
+        if (cached !== undefined) return cached;
+        const disk = readFileSync(file, "utf8");
+        texts.set(normalized, disk);
+        return disk;
+      },
+    };
+
+    const { units, findings } = analyzer(ctx);
+
+    const applyUnits = (): Record<string, string> => {
+      const editsByFile = new Map<string, Edit[]>();
+      for (const unit of units) {
+        for (const edit of unit.edits) {
+          const normalized = toPosixPath(edit.file);
+          const list = editsByFile.get(normalized);
+          if (list !== undefined) {
+            list.push(edit);
+          } else {
+            editsByFile.set(normalized, [edit]);
+          }
+        }
+      }
+
+      const result: Record<string, string> = {};
+      for (const [relPosix, absPath] of fileMap.entries()) {
+        const original = texts.get(absPath) ?? "";
+        const fileEdits = editsByFile.get(absPath);
+        result[relPosix] =
+          fileEdits !== undefined && fileEdits.length > 0
+            ? applyEdits(original, fileEdits)
+            : original;
+      }
+
+      for (const [absPath, fileEdits] of editsByFile.entries()) {
+        const relPosix = toRelativePosixPath(loaded.cwd, absPath);
+        if (!(relPosix in result)) {
+          const original = texts.get(absPath) ?? "";
+          result[relPosix] = applyEdits(original, fileEdits);
+        }
+      }
+
+      return result;
+    };
+
+    return {
+      units,
+      findings,
+      cwd: loaded.cwd,
+      fileMap,
+      applyUnits,
+    };
+  } finally {
+    proj.cleanup();
+  }
 }

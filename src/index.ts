@@ -1,6 +1,7 @@
 export { VERSION } from "./version.js";
 export { EXIT_CODES, CodemodError } from "./errors.js";
 export { createUnifiedDiff } from "./diff.js";
+export { auditTsconfig } from "./audit.js";
 
 export type {
   TransformName,
