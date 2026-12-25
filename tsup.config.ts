@@ -7,6 +7,6 @@ export default defineConfig({
   clean: true,
   external: ["typescript"],
   sourcemap: false,
-  minify: false,
+  minify: true,
   target: "node20"
 });
