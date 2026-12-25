@@ -1,0 +1,50 @@
+name: Staged Release (npm OIDC Trusted Publishing)
+
+# PREREQUISITE (1-Time Human Bootstrap for Brand-New Packages):
+# 1. Publish initial v0.1.0 reservation interactively (`npm login` / `setup-npm-trusted-publish`).
+# 2. On npmjs.com -> Package Settings -> Trusted Publisher, link this repo + `release.yml`
+#    + environment `npm-release` with Allowed Actions: `npm stage publish` (stage-only).
+# 3. Delete any temporary NPM_TOKEN immediately. Zero static publish tokens are ever stored here.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify-and-stage:
+    runs-on: ubuntu-latest
+    environment: npm-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+          registry-url: "https://registry.npmjs.org"
+          cache: "pnpm"
+
+      - name: Ensure npm >= 11.15.0 for OIDC staged publishing
+        run: npm install -g npm@latest && npm --version
+
+      - name: Install dependencies (frozen, ignore scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build, Typecheck, Test & Verify Package Exports
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm test
+          pnpm verify:pkg
+
+      - name: Stage publish via OIDC with provenance (awaits human 2FA approval on npmjs.com)
+        run: npm stage publish --provenance --access public

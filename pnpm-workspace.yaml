@@ -1,0 +1,5 @@
+# Supply-chain hardening: block packages published < 7 days (10,080 minutes) ago
+minimumReleaseAge: 10080
+
+allowBuilds:
+  esbuild: true

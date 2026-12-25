@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+.avs-task/
+TASK_PROMPT*.md
+agy-stdout-*.ndjson
+agy-response-*.txt
+agy-debug-*.log
+.DS_Store
