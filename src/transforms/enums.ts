@@ -1,6 +1,8 @@
 import type * as TS from "typescript";
+import { detectNewline, indentOf } from "../edits.js";
+import { CodemodError } from "../errors.js";
 import { toPosixPath } from "../project.js";
-import type { AnalyzerResult, RawFinding, StageContext } from "../units.js";
+import type { AnalyzerResult, Edit, RawFinding, StageContext, Unit } from "../units.js";
 
 export type EnumRefContext =
   | "type"
@@ -598,10 +600,202 @@ export function classifyEnum(
   };
 }
 
+function findDirectChildToken(
+  node: TS.Node,
+  kind: TS.SyntaxKind,
+  sf: TS.SourceFile,
+): TS.Node | undefined {
+  for (const child of node.getChildren(sf)) {
+    if (child.kind === kind) {
+      return child;
+    }
+  }
+  return undefined;
+}
+
+function isSimpleLiteral(expr: TS.Expression, ts: typeof TS): boolean {
+  if (
+    ts.isStringLiteral(expr) ||
+    ts.isNoSubstitutionTemplateLiteral(expr) ||
+    ts.isNumericLiteral(expr)
+  ) {
+    return true;
+  }
+  return (
+    ts.isPrefixUnaryExpression(expr) &&
+    expr.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(expr.operand)
+  );
+}
+
+function formatConstantValue(value: string | number): string {
+  return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
+function isOnlyWhitespace(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch !== 0x20 && ch !== 0x09 && ch !== 0x0d && ch !== 0x0a) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Emits token-level edits converting a passing enum candidate into an
+ * `as const` object literal plus a companion union type alias, rewriting any
+ * qualified type references (`E.M`) to `typeof E.M` (RFC §5.1, API_CONTRACT §4.1).
+ */
+export function emitEnum(candidate: EnumCandidate, ctx: StageContext): Unit {
+  const { ts } = ctx;
+  const { decl, file, name, members, qualifiedTypeRefs } = candidate;
+  const sf = decl.getSourceFile();
+  const fileText = ctx.text(file);
+
+  const enumKw = findDirectChildToken(decl, ts.SyntaxKind.EnumKeyword, sf);
+  const openBrace = findDirectChildToken(decl, ts.SyntaxKind.OpenBraceToken, sf);
+  const closeBrace = findDirectChildToken(decl, ts.SyntaxKind.CloseBraceToken, sf);
+  if (enumKw === undefined || openBrace === undefined || closeBrace === undefined) {
+    throw new CodemodError("INTERNAL", `Missing expected tokens for enum '${name}'`);
+  }
+
+  const constMod = ts
+    .getModifiers(decl)
+    ?.find((m) => m.kind === ts.SyntaxKind.ConstKeyword);
+
+  const edits: Edit[] = [];
+
+  // Header edit: replace from `const`/`enum` keyword through `{` with `const <Name> = {`.
+  const headerStart = constMod !== undefined ? constMod.getStart(sf) : enumKw.getStart(sf);
+  const headerEnd = openBrace.getEnd();
+  edits.push({
+    file,
+    start: headerStart,
+    end: headerEnd,
+    text: `const ${name} = {`,
+  });
+
+  // Member edits.
+  for (const { member, value } of members) {
+    if (member.initializer === undefined) {
+      const insertPos = member.name.getEnd();
+      edits.push({
+        file,
+        start: insertPos,
+        end: insertPos,
+        text: `: ${formatConstantValue(value)}`,
+      });
+      continue;
+    }
+
+    const init = member.initializer;
+    const eqToken = findDirectChildToken(member, ts.SyntaxKind.EqualsToken, sf);
+    if (eqToken === undefined) {
+      throw new CodemodError(
+        "INTERNAL",
+        `Missing '=' token for initialized member in enum '${name}'`,
+      );
+    }
+
+    const nameEnd = member.name.getEnd();
+    const eqStart = eqToken.getStart(sf);
+    const eqEnd = eqToken.getEnd();
+    const initStart = init.getStart(sf);
+
+    let spanStart = eqStart;
+    while (spanStart > nameEnd) {
+      const ch = fileText.charCodeAt(spanStart - 1);
+      if (ch !== 0x20 && ch !== 0x09) break;
+      spanStart--;
+    }
+
+    let afterEqWs = eqEnd;
+    while (afterEqWs < initStart) {
+      const ch = fileText.charCodeAt(afterEqWs);
+      if (ch !== 0x20 && ch !== 0x09) break;
+      afterEqWs++;
+    }
+
+    const nextChar = afterEqWs < fileText.length ? fileText.charCodeAt(afterEqWs) : -1;
+    const colonText = nextChar === 10 || nextChar === 13 ? ":" : ": ";
+
+    if (isSimpleLiteral(init, ts)) {
+      edits.push({
+        file,
+        start: spanStart,
+        end: afterEqWs,
+        text: colonText,
+      });
+    } else {
+      const literal = formatConstantValue(value);
+      if (isOnlyWhitespace(fileText, eqEnd, initStart)) {
+        edits.push({
+          file,
+          start: spanStart,
+          end: init.getEnd(),
+          text: `: ${literal}`,
+        });
+      } else {
+        edits.push({
+          file,
+          start: spanStart,
+          end: afterEqWs,
+          text: colonText,
+        });
+        edits.push({
+          file,
+          start: initStart,
+          end: init.getEnd(),
+          text: literal,
+        });
+      }
+    }
+  }
+
+  // Closing brace edit: replace `}` with `} as const;` + newline + indent + `[export ]type ...`.
+  const isExported = (ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Export) !== 0;
+  const newline = detectNewline(fileText);
+  const indent = indentOf(fileText, decl.getStart(sf));
+  const exportPrefix = isExported ? "export " : "";
+  edits.push({
+    file,
+    start: closeBrace.getStart(sf),
+    end: closeBrace.getEnd(),
+    text: `} as const;${newline}${indent}${exportPrefix}type ${name} = (typeof ${name})[keyof typeof ${name}];`,
+  });
+
+  // Qualified type reference edits (`E.M` -> `typeof E.M`).
+  for (const ref of qualifiedTypeRefs) {
+    const refSf = ref.node.getSourceFile();
+    const refStart = ref.node.getStart(refSf);
+    const refEnd = ref.node.getEnd();
+    const refText = ctx.text(ref.file).slice(refStart, refEnd);
+    edits.push({
+      file: ref.file,
+      start: refStart,
+      end: refEnd,
+      text: `typeof ${refText}`,
+    });
+  }
+
+  edits.sort(
+    (a, b) => compareOrdinal(a.file, b.file) || a.start - b.start || a.end - b.end,
+  );
+
+  return {
+    transform: "enums",
+    primaryFile: file,
+    primaryStart: decl.getStart(sf),
+    symbol: name,
+    description: `enum ${name} -> const object + union type`,
+    edits,
+  };
+}
+
 /**
  * Analyzes enum declarations in eligible files, running the reference index and
- * all safety gates. In T-07 this returns `units: []` along with `findings` and
- * passing `candidates`.
+ * all safety gates, and emits one `Unit` per passing enum candidate.
  */
 export function analyzeEnums(ctx: StageContext): EnumAnalysisResult {
   const { ts, program, checker, eligible } = ctx;
@@ -668,5 +862,7 @@ export function analyzeEnums(ctx: StageContext): EnumAnalysisResult {
       compareOrdinal(a.message, b.message),
   );
 
-  return { units: [], findings, candidates };
+  const units = candidates.map((candidate) => emitEnum(candidate, ctx));
+
+  return { units, findings, candidates };
 }

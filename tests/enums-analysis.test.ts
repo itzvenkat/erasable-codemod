@@ -28,7 +28,7 @@ function runEnumAnalysis(
     { paths: options?.paths },
   );
   expect(captured).toBeDefined();
-  expect(harness.units).toEqual([]);
+  expect(harness.units).toHaveLength(captured!.candidates.length);
   return { result: captured!, cwd: harness.cwd };
 }
 
@@ -518,7 +518,7 @@ describe("enum analyzer — reference index and safety gates", () => {
       ].join("\n"),
     });
 
-    expect(result.units).toEqual([]);
+    expect(result.units).toHaveLength(5);
     expect(result.findings).toEqual([]);
     expect(result.candidates.map((c) => ({
       name: c.name,
