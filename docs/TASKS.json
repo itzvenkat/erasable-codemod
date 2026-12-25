@@ -1,0 +1,336 @@
+{
+  "tasks": [
+    {
+      "id": "T-01",
+      "title": "Foundations: types, errors, version, exports, package deltas",
+      "description": "Create src/types.ts (all public types of API_CONTRACT 2.2-2.5, no `typescript` import), src/errors.ts (EXIT_CODES frozen, CodemodError with explicit fields assigned in constructor - NO parameter properties; exitCode derived from ErrorCode; toCodemodError wrapper), src/version.ts (VERSION read from ../package.json via readFileSync(new URL(...import.meta.url)); works from src/ and dist/), src/units.ts (Edit, RawFinding, Unit, StageContext, Analyzer per LLD section 2; `import type` from typescript only), src/help.ts (exact HELP_TEXT of API_CONTRACT 3.5). Rewrite src/index.ts to export only VERSION, EXIT_CODES, CodemodError and the type list (remove runUtility/UtilityOptions). Replace src/cli.ts with a minimal main handling only --help/--version (exact help text, exit 0) and exit 2 for anything else; no `typescript` import. package.json: move typescript from devDependencies to dependencies (same range), add \"./package.json\" export; update pnpm-lock.yaml via `pnpm install --offline --lockfile-only` (no new packages). tsconfig.json: add erasableSyntaxOnly:true. tsup.config.ts: external [\"typescript\"]. Delete tests/index.test.ts template test; add tests/errors.test.ts, tests/package.test.ts (dependencies has exactly 1 key `typescript`, exports contain ./package.json, minimumReleaseAge 10080 in pnpm-workspace.yaml, no NPM_TOKEN in .github), tests/help.test.ts (HELP_TEXT equals the fenced block under 3.5 of docs/API_CONTRACT.md).",
+      "depends_on": [],
+      "target_files": [
+        "src/types.ts",
+        "src/errors.ts",
+        "src/version.ts",
+        "src/units.ts",
+        "src/help.ts",
+        "src/index.ts",
+        "src/cli.ts",
+        "package.json",
+        "pnpm-lock.yaml",
+        "tsconfig.json",
+        "tsup.config.ts",
+        "tests/errors.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "package.json dependencies has exactly one key (typescript) and ./package.json is exported",
+        "HELP_TEXT matches API_CONTRACT 3.5 byte for byte",
+        "no runUtility reference remains in src/ or tests/"
+      ]
+    },
+    {
+      "id": "T-02",
+      "title": "Implement createUnifiedDiff (Myers diff)",
+      "description": "Create src/diff.ts exporting createUnifiedDiff(path, before, after, contextLines = 3) per API_CONTRACT 2.7: in-house Myers O(ND) line diff over text.split(\"\\n\") (trailing \\r stays in line content), GNU headers `--- a/<path>` / `+++ b/<path>`, hunk header `@@ -s,l +s,l @@` with `,len` omitted when len is 1 and start = line-1 for empty ranges, hunks merged when contexts touch or overlap, `\\ No newline at end of file` marker for missing final newline (on the correct side), output always ends with \\n, returns \"\" when before === after. Validate contextLines is an integer 0-50 else throw CodemodError USAGE. Deterministic, no deps. Export it from src/index.ts. Tests cover: identical input, single add/delete/replace, multiple hunks, merged vs split hunks at several context sizes incl. 0, EOF-newline marker on either side, CRLF content, empty before/after, invalid context.",
+      "depends_on": [
+        "T-01"
+      ],
+      "target_files": [
+        "src/diff.ts",
+        "src/index.ts",
+        "tests/diff.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "unified diff output matches hand-written GNU expectations for add/delete/replace and EOF-newline cases",
+        "invalid contextLines throws CodemodError with code USAGE"
+      ]
+    },
+    {
+      "id": "T-03",
+      "title": "Edit engine, offset map and text helpers",
+      "description": "Create src/edits.ts: applyEdits(text, edits) (validate then splice in descending start order; equal-position zero-width inserts keep input order), assertNoOverlap(edits) throwing CodemodError INTERNAL on overlapping non-identical ranges, detectNewline (first newline wins, default \\n), hasBom, detectIndentUnit (tab vs N spaces from enclosing hint, then first indented line, then two spaces), indentOf(text, pos), lineCol(text, offset) (1-based, UTF-16 columns, BOM not counted), and class OffsetMap (explicit fields, no parameter properties) with static fromEdits(edits), compose(next) and toOriginal(offset) where offsets inside inserted/replaced text snap to the edit start. Also create tests/helpers.ts with makeProject(files, tsconfig?) (mkdtempSync + cleanup) and expectNoSyntaxErrors(text, fileName) using ts.createSourceFile parseDiagnostics. Tests: overlap detection, adjacent edits allowed, same-offset insert ordering, CRLF/BOM/tab detection, lineCol with astral characters, OffsetMap composition across two stages including offsets after, inside and before edits.",
+      "depends_on": [
+        "T-01"
+      ],
+      "target_files": [
+        "src/edits.ts",
+        "tests/helpers.ts",
+        "tests/edits.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "overlapping edits throw INTERNAL; adjacent edits apply",
+        "OffsetMap maps post-edit offsets back to original coordinates across two composed stages"
+      ]
+    },
+    {
+      "id": "T-04",
+      "title": "TypeScript loader, project loader and tsconfig audit",
+      "description": "Create src/ts-loader.ts (memoized loadTs() via createRequire(import.meta.url)(\"typescript\"), INTERNAL error if version < 5.8), src/project.ts (loadProject per RFC 4.3: config discovery with --project file or dir or ts.findConfigFile from cwd, ts.getParsedCommandLineOfConfigFile, any config diagnostic -> PROJECT_INVALID, missing -> PROJECT_NOT_FOUND, in-memory overrides erasableSyntaxOnly/noEmit/incremental:false/composite:false/no emit, inferred project + NO_TSCONFIG_INFERRED warning when only paths given, PROJECT_REFERENCES_NOT_FOLLOWED warning, eligibility rules (.ts/.mts/.cts/.tsx, not .d.ts, not node_modules or external library, realpath inside cwd, inside positional filter), PATH_NOT_FOUND for missing paths, FILE_SYNTAX_ERROR map via getSyntacticDiagnostics; expose createProgram(host?, oldProgram?)), and src/audit.ts (auditTsconfig per API_CONTRACT 2.5: effective options after extends, fixed check order, rewriteRelativeImportExtensions only passes when === true, allowImportingTsExtensions advisory, relative POSIX configPath, no program creation). Add `stageHarness(files, analyzer)` to tests/helpers.ts: builds a temp project + StageContext, runs an Analyzer, returns {units, findings} and applyUnits() -> resulting texts. Export auditTsconfig from src/index.ts. Never write to disk in non-test code. Tests use makeProject fixtures: extends chain, missing/invalid tsconfig, project as dir, path filter, excluded node_modules/.d.ts, syntax-error file, references-only config, mtime unchanged after load.",
+      "depends_on": [
+        "T-01",
+        "T-03"
+      ],
+      "target_files": [
+        "src/ts-loader.ts",
+        "src/project.ts",
+        "src/audit.ts",
+        "src/index.ts",
+        "tests/helpers.ts",
+        "tests/project.test.ts",
+        "tests/audit.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "auditTsconfig reports checks in fixed order and resolves values through extends",
+        "loadProject returns correct eligible set and error codes for fixture projects",
+        "loading a project does not modify any file mtime"
+      ]
+    },
+    {
+      "id": "T-05",
+      "title": "Verification engine with cluster rollback",
+      "description": "Create src/verify.ts per LLD: OverlayHost (wraps ts.createCompilerHost; setText(file,text); serves edited text for readFile/getSourceFile/fileExists), diagnosticKeys(program, files) -> multiset Map keyed relPath|code|flattened message for syntactic+semantic diagnostics excluding TS1294, and verifyUnits({project, host, baselineKeys, units, baseTexts}) implementing RFC 4.5: build candidate program with oldProgram reuse, new = candidate - baseline; if empty accept all; else union-find clusters over shared edited files, verify each cluster alone, roll back failing clusters (record unit + `file:line TSxxxx` of first new diagnostic for VERIFY_FAILED), re-verify union of accepted clusters, on failure roll back everything remaining. Return {accepted, rejected, program, texts}. Program count bounded by clusters+2. Tests (use stageHarness/makeProject): clean units accepted; a numeric-enum-to-union style edit that breaks assignability is rejected; two independent clusters where only one breaks; cross-cluster interaction triggers full rollback; baseline diagnostics pre-existing in the project never cause rejection; TS1294 disappearance is not counted as new.",
+      "depends_on": [
+        "T-03",
+        "T-04"
+      ],
+      "target_files": [
+        "src/verify.ts",
+        "tests/verify.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "only the cluster introducing new diagnostics is rolled back",
+        "pre-existing diagnostics never cause rollback"
+      ]
+    },
+    {
+      "id": "T-06",
+      "title": "Manual-action reporter (TS1294 classification)",
+      "description": "Create src/manual.ts: collectManualFindings(program, checker, eligible, textOf) -> {findings: RawFinding[], count: number}. Force erasableSyntaxOnly in the program passed in (the caller builds it with the override from loadProject), collect code 1294 diagnostics in eligible files, map each to the smallest enclosing node and classify: ModuleDeclaration -> NAMESPACE_RUNTIME, ImportEqualsDeclaration -> IMPORT_EQUALS, ExportAssignment (isExportEquals) -> EXPORT_EQUALS, anything else -> OTHER_NON_ERASABLE. Spans: keyword through name for namespace/import-equals, whole statement for export =. severity error, each with a deterministic hint. Do not emit duplicates for enum/parameter-property sites (those carry their own skip findings): return them only in `count`, and expose a `nonDuplicated` flag so callers can dedupe. Ambient/type-only namespaces yield nothing. Tests: runtime namespace, nested namespace, `declare namespace` (none), type-only namespace (none), import x = require, import A = B.C, export =, enum and param-prop sites counted but not reported, ineligible-file diagnostics ignored, sorted deterministic output.",
+      "depends_on": [
+        "T-04"
+      ],
+      "target_files": [
+        "src/manual.ts",
+        "tests/manual.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "namespace/import =/export = produce the matching FindingCode with exact positions",
+        "type-only and ambient namespaces are not reported"
+      ]
+    },
+    {
+      "id": "T-07",
+      "title": "Enum analyzer: reference index and safety gates",
+      "description": "Create src/transforms/enums.ts part 1: export analyzeEnums skeleton plus testable internals buildReferenceIndex(ctx) and classifyEnum(decl, refs, ctx). Reference index per RFC 5.1: single pass over ALL program source files, checker.getSymbolAtLocation per identifier, resolve aliases with getAliasedSymbol, record EnumRef{node,file,context} with contexts type | qualifiedType | value | indexLiteral | indexNumber | indexString | export | import | escape | unsupported. Gates in order: ambient (ENUM_AMBIENT severity info), placement (ENUM_IN_NAMESPACE), merging (ENUM_MERGED), constants via checker.getConstantValue finite string|number (ENUM_COMPUTED_INITIALIZER reported on the member), reference safety (ENUM_REVERSE_MAPPING, ENUM_AMBIGUOUS_INDEX, ENUM_NUMERIC_ESCAPE only for numeric/heterogeneous enums, ENUM_UNSUPPORTED_REFERENCE), scope (OUT_OF_SCOPE_REFERENCE when any needed edit file fails ctx.inScope). In this task analyzeEnums returns findings and a list of passing candidates but NO units yet (units: []). Tests via stageHarness cover every gate plus: Object.keys on numeric (skip) vs string (ok), E[E.A], E[n], E[s], import alias, `import * as ns`, re-export, export default, qualified type refs, excluded-file reference blocking, declare enum.",
+      "depends_on": [
+        "T-03",
+        "T-04"
+      ],
+      "target_files": [
+        "src/transforms/enums.ts",
+        "tests/enums-analysis.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "each skip FindingCode of RFC 5.1 is produced by a dedicated test",
+        "string enums with Object.keys are not skipped; numeric ones are"
+      ]
+    },
+    {
+      "id": "T-08",
+      "title": "Enum emission: as const object plus union type",
+      "description": "Extend src/transforms/enums.ts so analyzeEnums emits one Unit per passing enum (multi-file edits allowed) with token-level edits per RFC 5.1 Emission and API_CONTRACT 4.1: replace from `const enum`/`enum` keyword through `{` with `const <Name> = {`; per member keep simple literals verbatim (string, no-substitution template, numeric, -numeric) replacing `=` with `: `, evaluate other constant expressions to JSON.stringify/String literals, insert `: <value>` after name for implicit initializers, retain quoted names; replace closing `}` with `} as const;` + file newline + indentation + `[export ]type <Name> = (typeof <Name>)[keyof typeof <Name>];`; keep comments, trailing commas, JSDoc and leading export; rewrite qualified type references `E.M` to `typeof E.M` (cross-file edits recorded in Unit.edits). Empty enum supported. Unit description `enum <Name> -> const object + union type`. Tests/goldens in tests/enums.test.ts using stageHarness + applyUnits: string, auto-increment, negative and expression members, exported, const enum, quoted names, comments preserved, CRLF + BOM file, nested indentation, heterogeneous, empty, cross-file qualified type refs, idempotence (second run yields zero units), expectNoSyntaxErrors on every output, and an assignability-breaking numeric case documented for the verifier.",
+      "depends_on": [
+        "T-07"
+      ],
+      "target_files": [
+        "src/transforms/enums.ts",
+        "tests/enums.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "golden outputs equal API_CONTRACT 4.1 shapes exactly",
+        "re-running the analyzer on its own output yields no units"
+      ]
+    },
+    {
+      "id": "T-09",
+      "title": "Parameter-property transform",
+      "description": "Create src/transforms/params.ts exporting analyzeParamProps: Analyzer per RFC 5.2 and API_CONTRACT 4.2. Handle ClassDeclaration and ClassExpression constructor implementations with parameters carrying accessibility/readonly/override. Skip gates with findings: PARAM_PROP_DECORATED, PARAM_PROP_SUPER_NOT_TOPLEVEL (derived class without exactly one top-level super(...) expression statement), PARAM_PROP_INIT_ORDER (non-static initializer or computed name reading `this` outside deferred function/arrow/method/nested class boundary), PARAM_PROP_FIELD_CONFLICT, PARAM_PROP_UNPRINTABLE_TYPE. Field type: copy annotation verbatim, else checker.typeToString(getWidenedType(...), param, NoTruncation|UseAliasDefinedOutsideCurrentScope) (reject any/import(\"...\")); optional `x?: T`. Edits: delete modifiers (first modifier start to name start), insert fields before the constructor leading trivia in parameter order with constructor indentation and canonical modifier order (accessibility, override, readonly), copy parameter JSDoc onto the field, insert `this.x = x;` after directive prologue (non-derived, or empty body) or after super(...) (derived), single-line bodies inline, CRLF aware. Tests in tests/params.test.ts: simple, derived, code before super, optional, default, readonly, override, JSDoc, one-line body, directive prologue, class expression, overloads, every skip gate, idempotence, expectNoSyntaxErrors.",
+      "depends_on": [
+        "T-03",
+        "T-04"
+      ],
+      "target_files": [
+        "src/transforms/params.ts",
+        "tests/params.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "output matches API_CONTRACT 4.2 example exactly",
+        "each PARAM_PROP_* skip code is covered by a test and leaves bytes unchanged"
+      ]
+    },
+    {
+      "id": "T-10",
+      "title": "Angle-bracket assertion transform",
+      "description": "Create src/transforms/assertions.ts exporting analyzeAssertions: Analyzer per RFC 5.3 and API_CONTRACT 4.3. For each TypeAssertion in eligible .ts/.mts/.cts files (skip .tsx silently) produce one Unit per outermost assertion. Build replacement text recursively: `<operand> as <type>` from original slices (including <const>), nested assertions `<A><B>x` -> `x as B as A`, preserving comments/whitespace between `>` and operand. needsParens(parent) implements the no-paren list (expression statement, initializers, assignment RHS, call/new args, array element, return/throw, parenthesized, template span, spread, arrow concise body, as/satisfies/non-null operand) and parenthesizes everything else (binary, unary, member access, conditional, etc.); results starting with `{` or `function`/`class` at statement start or arrow concise body are wrapped in parentheses. No checker needed. Tests in tests/assertions.test.ts: every API_CONTRACT 4.3 example, each parent kind, nested, <const>, object literal at statement start and as arrow body, comments, tsx ignored, idempotence, and a re-parse oracle using ts.createSourceFile asserting an AsExpression whose expression text equals the original operand.",
+      "depends_on": [
+        "T-03",
+        "T-04"
+      ],
+      "target_files": [
+        "src/transforms/assertions.ts",
+        "tests/assertions.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "all API_CONTRACT 4.3 examples produce the documented output",
+        "re-parse oracle passes for every parent-kind case"
+      ]
+    },
+    {
+      "id": "T-11",
+      "title": "runCodemod orchestrator, report and atomic write",
+      "description": "Create src/report.ts (buildReport, renderHuman per API_CONTRACT 3.3, ordinal sorting, unitId `${relPath}#${transform}@${line}:${column}`, Summary counts, remainingViolations) and src/run.ts exporting runCodemod(options) per API_CONTRACT 2.3 and RFC 4.5: validate options (USAGE for bad contextLines, unknown transforms, write+nothing conflicts), loadProject, run sequential stages enums -> parameter-properties -> angle-bracket-assertions (skip unselected) each with analyze -> verifyUnits (unless verify:false) -> applyEdits on in-memory text via OverlayHost, compose OffsetMap per file so all line/column values refer to ORIGINAL text, FILE_SYNTAX_ERROR for bad files, then collectManualFindings on the final program, build report with diffs via createUnifiedDiff (includeDiff default = !write). When write is true write changed files via temp file `.<name>.<pid>.tmp` in the same directory + renameSync, copy mode, preserve BOM/newlines, refuse .d.ts/node_modules/outside realpath(cwd), IO_ERROR listing written vs unwritten files. Dry-run performs zero filesystem writes. Export runCodemod and createUnifiedDiff from src/index.ts. Tests in tests/run.test.ts with makeProject: dry-run byte+mtime unchanged, write then idempotent rerun (all counts 0), multi-file enum unit, VERIFY_FAILED rollback leaves bytes unchanged and verifyRollbacks counted, path filter and OUT_OF_SCOPE_REFERENCE, determinism (two runs deep-equal), original-coordinate positions after earlier stages shift text, remainingViolations, CRLF/BOM preserved, verify:false, transforms subset.",
+      "depends_on": [
+        "T-02",
+        "T-05",
+        "T-06",
+        "T-08",
+        "T-09",
+        "T-10"
+      ],
+      "target_files": [
+        "src/report.ts",
+        "src/run.ts",
+        "src/index.ts",
+        "tests/run.test.ts",
+        "tests/report.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "runCodemod dry-run leaves fixture tree byte- and mtime-identical",
+        "second write run reports zero changes",
+        "reported positions refer to original text"
+      ]
+    },
+    {
+      "id": "T-12",
+      "title": "transformSource single-file API",
+      "description": "Create src/transform-source.ts exporting transformSource(input, options) per API_CONTRACT 2.4. Refactor the stage engine in src/run.ts into an internal runStages(...) reused by both entry points (no behavior change to runCodemod; keep T-11 tests green). transformSource builds an isolated one-file program: virtual file name (default input.ts; extension selects parsing incl .tsx/.mts/.cts), OverlayHost serving the text, default lib only, inferred strict NodeNext options, unresolved import diagnostics identical before/after so they never trigger rollback. Returns {output, changed, changes, skipped, manual}; output === input.text when unchanged; honor transforms and verify options; attach EXTERNAL_REFERENCES_UNCHECKED warning for each transformed exported enum. Export from src/index.ts, and ensure the public .d.ts contains no `typescript` import. Tests in tests/transform-source.test.ts: each transform end-to-end, tsx behaviour, verify rollback returns original text with VERIFY_FAILED, exported enum warning, syntax-error input yields FILE_SYNTAX_ERROR with unchanged text, option validation, and a test asserting src/index.ts public exports match API_CONTRACT 2.1 exactly (runtime export names list).",
+      "depends_on": [
+        "T-11"
+      ],
+      "target_files": [
+        "src/transform-source.ts",
+        "src/run.ts",
+        "src/index.ts",
+        "tests/transform-source.test.ts",
+        "tests/exports.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "runtime export names of src/index.ts equal the API_CONTRACT 2.1 list",
+        "transformSource returns input text unchanged when nothing applies"
+      ]
+    },
+    {
+      "id": "T-13",
+      "title": "Full CLI with parseArgs, JSON mode and exit codes",
+      "description": "Rewrite src/cli.ts: export async main(argv, io:{stdout,stderr}) -> exit code, auto-run only when invoked as entry (compare realpath of process.argv[1] with fileURLToPath(import.meta.url)) so tests import it safely. node:util parseArgs strict:true allowPositionals; options per API_CONTRACT 3.1 (--dry-run, --write, --check-tsconfig, -p/--project, -t/--transform repeatable comma list, --no-verify, --context integer 0-50, --fail-on-skip, --fail-on-changes, --json, -h, -v); `--` ends options; --help/--version take precedence over everything; conflicts (--write with --dry-run, --check-tsconfig with --write or --transform) -> USAGE exit 2. Lazily `await import(\"./index.js\")` only after help/version are handled. Human output exactly per 3.3 (dry-run diffs on stdout then summary block; skips/manual on stderr `path:line:col: severity CODE: message`; --write prints `updated <path>` lines and `erasable-codemod: wrote N file(s)`), --check-tsconfig output per 3.4. --json emits exactly one document + newline on stdout, stderr empty in ALL paths, with ok/exitCode/schemaVersion property order; errors as `{schemaVersion,ok:false,exitCode,error:{code,message}}`. Exit precedence 4>3>2>1>0; unexpected throws map to 4, never 0/1. Tests in tests/cli.test.ts calling main(): every exit-2 path, exit 3 without tsconfig, --help/--version with no tsconfig, JSON validity across success and every error, --fail-on-skip/--fail-on-changes exit 1, check-tsconfig 0/1/3, repeated --transform, human summary text snapshot.",
+      "depends_on": [
+        "T-12"
+      ],
+      "target_files": [
+        "src/cli.ts",
+        "tests/cli.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "--json stdout is a single valid JSON document with empty stderr in success and error paths",
+        "invalid option combinations exit 2; missing tsconfig exits 3",
+        "--help output equals API_CONTRACT 3.5"
+      ]
+    },
+    {
+      "id": "T-14",
+      "title": "Hardening: integration, property tests, size budget, coverage config",
+      "description": "Add tests/integration.test.ts: for fixture repos (enums, param props, assertions, mixed) run runCodemod({write:true}) in temp dirs then (a) re-create a TS program with erasableSyntaxOnly and assert zero TS1294 and zero new diagnostics, (b) spawnSync(process.execPath, [entry]) to execute written entry under native type-stripping, skipped with clear reason when Node < 22.18. Add tests/properties.test.ts with a seeded hand-rolled generator (no new packages): idempotence transform(transform(x)) === transform(x), outputs have no syntactic diagnostics, skipped units leave bytes identical. Add tests/self-hosting.test.ts asserting src/ and tests/ compile clean with erasableSyntaxOnly via the TS API. Add scripts/check-size.mjs (node:fs only; budgets: dist js <= 120 KiB total, dist .d.ts <= 16 KiB, assert typescript is not bundled and `.d.ts` has no `from \"typescript\"`) and package.json script `size`. Add vitest.config.ts (include tests/**/*.test.ts, coverage provider v8, thresholds statements 80, reporters text+json-summary) and add vitest.config.ts to tsconfig include; do NOT add @vitest/coverage-v8 or any package (thresholds only evaluated under --coverage; note provider must be supplied by the orchestrator). Add tests/cli-contract.test.ts that spawns built dist/cli.js only if dist exists (otherwise skipped with explicit reason) covering API_CONTRACT 3.6 invariants.",
+      "depends_on": [
+        "T-13"
+      ],
+      "target_files": [
+        "tests/integration.test.ts",
+        "tests/properties.test.ts",
+        "tests/self-hosting.test.ts",
+        "tests/cli-contract.test.ts",
+        "scripts/check-size.mjs",
+        "vitest.config.ts",
+        "tsconfig.json",
+        "package.json"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "idempotence and re-parse properties hold for the seeded corpus",
+        "src/ and tests/ pass tsc --erasableSyntaxOnly",
+        "no new dependency added to package.json"
+      ]
+    },
+    {
+      "id": "T-15",
+      "title": "Packaging, smoke test, README and final verification",
+      "description": "Add package.json script `pack:smoke` and scripts/pack-smoke.mjs (node:child_process `npm pack --dry-run --json`; assert file list subset of dist/, README.md, LICENSE, package.json; then import() dist/index.js and check export names). Write README.md: install/usage (npx erasable-codemod, dry-run default, --write, --check-tsconfig, --json), options table, exit codes, the three transforms with before/after, manual-action items, finding codes, programmatic API examples (runCodemod, transformSource, auditTsconfig, createUnifiedDiff), 'Behavior differences' section (as-const semantics, numeric enum assignability laxness lost, const enum inlining lost, exported enum public .d.ts change, verification granularity), limitations/non-goals, requirements (tool Node >= 20, output targets Node >= 22.18/24), license MIT. Update tsup.config.ts only if needed so dist/cli.js keeps its shebang and dist output stays within budgets. Final verification: run `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm size`, `pnpm verify:pkg` (publint clean) and `pnpm pack:smoke`; fix any failure; confirm `node dist/cli.js --help` and `--version` work with no tsconfig. Add tests/readme.test.ts asserting README mentions every FindingCode in API_CONTRACT 2.2 skip/manual list and every CLI flag.",
+      "depends_on": [
+        "T-14"
+      ],
+      "target_files": [
+        "README.md",
+        "package.json",
+        "tsup.config.ts",
+        "scripts/pack-smoke.mjs",
+        "tests/readme.test.ts"
+      ],
+      "acceptance_checks": [
+        "pnpm typecheck passes",
+        "pnpm lint passes",
+        "pnpm test passes",
+        "pnpm build passes",
+        "pnpm verify:pkg (publint) passes with no warnings",
+        "pnpm size and pnpm pack:smoke pass",
+        "README documents every flag and finding code"
+      ]
+    }
+  ]
+}
