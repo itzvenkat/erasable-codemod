@@ -58,6 +58,27 @@ export interface ValidatedRunOptions {
   readonly includeDiff: boolean;
 }
 
+/** Validates and normalizes a `transforms` option into canonical deduplicated order. */
+export function validateTransforms(rawTransforms: unknown): TransformName[] {
+  if (rawTransforms === undefined) {
+    return [...ALL_TRANSFORMS];
+  }
+  if (!Array.isArray(rawTransforms)) {
+    throw new CodemodError("USAGE", "Option 'transforms' must be an array");
+  }
+  const selected = new Set<TransformName>();
+  for (const name of rawTransforms) {
+    if (typeof name !== "string" || !TRANSFORM_SET.has(name)) {
+      throw new CodemodError(
+        "USAGE",
+        `Unknown transform '${String(name)}'; expected one of: ${ALL_TRANSFORMS.join(", ")}`,
+      );
+    }
+    selected.add(name as TransformName);
+  }
+  return ALL_TRANSFORMS.filter((t) => selected.has(t));
+}
+
 /** Validates and normalizes `RunOptions`, throwing `CodemodError("USAGE")` on invalid values. */
 export function validateRunOptions(options?: RunOptions): ValidatedRunOptions {
   if (options !== undefined && (typeof options !== "object" || options === null)) {
@@ -123,25 +144,7 @@ export function validateRunOptions(options?: RunOptions): ValidatedRunOptions {
   }
   const contextLines = raw.contextLines ?? 3;
 
-  let transforms: TransformName[];
-  if (raw.transforms === undefined) {
-    transforms = [...ALL_TRANSFORMS];
-  } else {
-    if (!Array.isArray(raw.transforms)) {
-      throw new CodemodError("USAGE", "Option 'transforms' must be an array");
-    }
-    const selected = new Set<TransformName>();
-    for (const name of raw.transforms) {
-      if (typeof name !== "string" || !TRANSFORM_SET.has(name)) {
-        throw new CodemodError(
-          "USAGE",
-          `Unknown transform '${String(name)}'; expected one of: ${ALL_TRANSFORMS.join(", ")}`,
-        );
-      }
-      selected.add(name as TransformName);
-    }
-    transforms = ALL_TRANSFORMS.filter((t) => selected.has(t));
-  }
+  const transforms = validateTransforms(raw.transforms);
 
   if (transforms.length === 0 && write) {
     throw new CodemodError("USAGE", "Cannot use 'write' with an empty 'transforms' list");
