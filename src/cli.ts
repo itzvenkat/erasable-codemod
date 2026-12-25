@@ -1,33 +1,22 @@
 #!/usr/bin/env node
-import { runUtility } from "./index.js";
+import { EXIT_CODES } from "./errors.js";
+import { HELP_TEXT } from "./help.js";
+import { VERSION } from "./version.js";
 
-const args = process.argv.slice(2);
-if (args.includes("--help") || args.includes("-h")) {
-  console.log("Usage: erasable-codemod [--json] [--strict] <input>");
-  process.exit(0);
-}
-if (args.includes("--version") || args.includes("-v")) {
-  console.log("0.1.0");
-  process.exit(0);
-}
-
-const asJson = args.includes("--json");
-const strict = args.includes("--strict");
-const positional = args.filter((a) => !a.startsWith("-")).join(" ");
-
-try {
-  const output = runUtility(positional, { strict });
-  if (asJson) {
-    console.log(JSON.stringify({ ok: true, output }));
-  } else {
-    console.log(output);
+function main(argv: readonly string[]): number {
+  // Options end at `--`; --help / --version take precedence over everything else.
+  const endOfOptions = argv.indexOf("--");
+  const options = endOfOptions === -1 ? argv : argv.slice(0, endOfOptions);
+  if (options.includes("--help") || options.includes("-h")) {
+    process.stdout.write(`${HELP_TEXT}\n`);
+    return EXIT_CODES.OK;
   }
-} catch (err) {
-  const message = err instanceof Error ? err.message : String(err);
-  if (asJson) {
-    console.error(JSON.stringify({ ok: false, error: message }));
-  } else {
-    console.error(message);
+  if (options.includes("--version") || options.includes("-v")) {
+    process.stdout.write(`${VERSION}\n`);
+    return EXIT_CODES.OK;
   }
-  process.exit(1);
+  process.stderr.write("erasable-codemod: not implemented yet; try --help\n");
+  return EXIT_CODES.USAGE;
 }
+
+process.exitCode = main(process.argv.slice(2));

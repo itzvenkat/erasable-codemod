@@ -1,11 +1,21 @@
-export interface UtilityOptions {
-  strict?: boolean;
-}
+export { VERSION } from "./version.js";
+export { EXIT_CODES, CodemodError } from "./errors.js";
 
-export function runUtility(input: string, options: UtilityOptions = {}): string {
-  const trimmed = input.trim();
-  if (options.strict && trimmed.length === 0) {
-    throw new Error("Input must not be empty in strict mode.");
-  }
-  return trimmed;
-}
+export type {
+  TransformName,
+  Severity,
+  FindingCode,
+  ErrorCode,
+  RunOptions,
+  CodemodReport,
+  FileReport,
+  Change,
+  Finding,
+  Summary,
+  TransformSourceInput,
+  TransformSourceOptions,
+  TransformSourceResult,
+  AuditOptions,
+  TsconfigAudit,
+  TsconfigCheck,
+} from "./types.js";

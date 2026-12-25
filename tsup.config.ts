@@ -5,6 +5,7 @@ export default defineConfig({
   format: ["esm"],
   dts: true,
   clean: true,
+  external: ["typescript"],
   sourcemap: false,
   minify: false,
   target: "node20"

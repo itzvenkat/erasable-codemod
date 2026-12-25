@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
     devDependencies:
       '@types/node':
         specifier: ^22.14.0
@@ -17,9 +21,6 @@ importers:
       tsup:
         specifier: ^8.4.0
         version: 8.5.1(postcss@8.5.35)(typescript@5.9.3)
-      typescript:
-        specifier: ^5.8.2
-        version: 5.9.3
       vitest:
         specifier: ^3.1.1
         version: 3.2.7(@types/node@22.20.8)
