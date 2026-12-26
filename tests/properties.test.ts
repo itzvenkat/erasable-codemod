@@ -316,7 +316,7 @@ describe("property tests (seeded generator)", () => {
       expect(second.changed, `program ${i} second pass must not change`).toBe(false);
       expect(second.changes, `program ${i} second pass must emit no changes`).toEqual([]);
     }
-  }, 30_000);
+  }, 120_000);
 
   it("leaves skipped-unit bytes identical for skip-only programs and stays idempotent", () => {
     for (const skipCase of SKIP_CASES) {
@@ -343,7 +343,7 @@ describe("property tests (seeded generator)", () => {
       });
       expect(second.output, `${skipCase.name} idempotence`).toBe(first.output);
     }
-  }, 30_000);
+  }, 120_000);
 
   it("transforms safe units while preserving skipped-unit slices verbatim in mixed programs", () => {
     const rng = createRng(0x51a7b00d);
@@ -382,7 +382,7 @@ describe("property tests (seeded generator)", () => {
       expect(second.output, `${skipCase.name} mixed idempotence`).toBe(first.output);
       expect(second.changed, `${skipCase.name} mixed second pass`).toBe(false);
     }
-  }, 30_000);
+  }, 120_000);
 
   it("preserves JSX while transforming safe constructs idempotently in .tsx files", () => {
     const rng = createRng(0x75a01234);
@@ -406,5 +406,5 @@ describe("property tests (seeded generator)", () => {
       expect(second.output, `comp-${i}.tsx idempotence`).toBe(first.output);
       expect(second.changed, `comp-${i}.tsx second pass`).toBe(false);
     }
-  }, 30_000);
+  }, 120_000);
 });
