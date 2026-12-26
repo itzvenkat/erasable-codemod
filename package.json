@@ -21,7 +21,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "erasable-codemod": "./dist/cli.js"
+    "erasable-codemod": "dist/cli.js"
   },
   "files": [
     "dist",
